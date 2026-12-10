@@ -194,6 +194,15 @@ export function ripTargetDir(kind: DiscKind, label: string, config: AppConfig): 
 
 let activeRip: ChildProcess | null = null
 
+const MAC_APP_BIN = "/Applications/MakeMKV.app/Contents/MacOS/makemkvcon"
+
+/** The configured makemkvcon; on macOS the app bundle is used when the plain name is not in PATH. */
+export function makemkvBin(config: AppConfig): string {
+  const p = config.makemkvconPath || "makemkvcon"
+  if (p === "makemkvcon" && process.platform === "darwin" && !Bun.which(p) && existsSync(MAC_APP_BIN)) return MAC_APP_BIN
+  return p
+}
+
 export function killActiveMakemkv(): void {
   if (activeRip) {
     try { activeRip.kill("SIGKILL") } catch {}
@@ -210,7 +219,7 @@ function cliError(r: { error?: string; stdout: string; stderr: string; code: num
 }
 
 export async function listDrives(config: AppConfig): Promise<{ drives: DriveInfo[]; error?: string }> {
-  const r = await runCmd(config.makemkvconPath, ["-r", "--cache=1", "info", "disc:9999"], { timeoutMs: 90_000 })
+  const r = await runCmd(makemkvBin(config), ["-r", "--cache=1", "info", "disc:9999"], { timeoutMs: 90_000 })
   const err = cliError(r, "Drive scan")
   if (err) return { drives: [], error: err }
   return { drives: parseDrives(r.stdout) }
@@ -218,7 +227,7 @@ export async function listDrives(config: AppConfig): Promise<{ drives: DriveInfo
 
 export async function readDisc(config: AppConfig, driveIndex: number, onMessage?: (text: string) => void): Promise<DiscInfo> {
   const args = ["-r", `--minlength=${parseInt(config.discMinLengthSec, 10) || 0}`, "info", `disc:${driveIndex}`]
-  const r = await runCmd(config.makemkvconPath, args, {
+  const r = await runCmd(makemkvBin(config), args, {
     timeoutMs: 15 * 60_000,
     onLine: (l) => { const m = messageText(l); if (m?.text) onMessage?.(m.text) },
     onSpawn: (cp) => { activeRip = cp },
@@ -256,7 +265,7 @@ export async function ripTitle(
   args.push("mkv", `disc:${driveIndex}`, String(title.id), work)
   let op = ""
   let lastError = ""
-  const r = await runCmd(config.makemkvconPath, args, {
+  const r = await runCmd(makemkvBin(config), args, {
     onSpawn: (cp) => { activeRip = cp },
     onLine: (l) => {
       const pct = parseProgress(l)

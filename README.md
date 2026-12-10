@@ -12,11 +12,26 @@
 
 > DISCLAIMER: The programm is currently in an experimental stage and should therfore be used with caution. Keep a backup of your files before each run and verify outputs!
 
-A specialized TUI-based pipeline for automated movie disc digitization and organization, producing a library that works with **Jellyfin** (and Plex).
+A TUI pipeline that turns ripped discs and loose files into a library that works with **Jellyfin** (and Plex): movies, TV episodes and (experimentally) music.
 
 ---
 
-## Features
+## Modes
+
+On start Jellyfile shows a mode menu (arrows + Enter, or the number keys):
+
+| # | Group | Mode | What it does |
+|---|-------|------|--------------|
+| 1 | Movies | **Movie folder** | Scan ripped movies / MP4s → AI titles → review → HandBrake, subtitles, artwork, NFO |
+| 2 | Movies | **Disc ripping** | ARM-style: insert discs one after another, pick MakeMKV titles (good defaults), rip with all languages |
+| 3 | TV Shows | **TV episodes** | MediaInfo + AI with web search identify which file is which episode → `Show (Year)/Season 01/…` |
+| 4 | Music | **Music (experimental)** | Read tags, fill gaps, copy into `Artist/Album (Year)/` |
+
+`S` opens the settings (jumping to the group of the current mode), `Esc` goes back, `Q` quits (asks first while something is running).
+
+---
+
+## Features (movies)
 - **Automated Scanning**: Detects and scans movie disc directories as well as pre-converted MP4 files.
 - **Smart MP4 Handling**: Pre-converted MP4 input files skip HandBrake re-encoding while still performing organization, naming, artwork, subtitles, and NFO generation.
 - **AI-Powered Metadata**: Uses Gemini, Groq, or Ollama to resolve titles and release years automatically.
@@ -54,19 +69,25 @@ A specialized TUI-based pipeline for automated movie disc digitization and organ
    ```
    *The application will automatically initialize a `config.json` file on the first run. You can manage all your settings, including API keys and paths, via the in-app Settings menu (press `S`).*
 
-4. **(Optional) Self-test without network or external tools:**
+4. **(Optional) Tests** (network is mocked; ffmpeg/mkvmerge are used if installed, MakeMKV is faked):
    ```bash
-   bun run selftest
+   bun run test
    ```
+   Runs `selftest` (movies), `tvtest`, `disctest`, `musictest`, `uitest` (drives the real TUI) and the type check.
+
+### Optional tools per mode
+- **TV episodes**: `ffprobe` (ffmpeg) or `mediainfo` for runtimes, audio/subtitle languages and chapters. `mkvmerge` is used as a fallback.
+- **Disc ripping**: [MakeMKV](https://www.makemkv.com/) with its command line tool `makemkvcon` (on macOS `/Applications/MakeMKV.app/Contents/MacOS/makemkvcon`; set the path in Settings › Tool Paths if it is not in `PATH`).
+- **Music**: `ffprobe` to read tags.
 
 ---
 
 ## Usage
 
-- **Navigation**: Use Up/Down arrow keys.
+- **Navigation**: Up/Down arrow keys, `Enter` to start scans or proceed, `Esc` to go back.
 - **Settings**: Press `S` to access the settings panel.
-- **Execution**: Press `Enter` to start scans or proceed through steps.
-- **Quit**: Press `Q` at any time.
+- **Quit**: Press `Q` (asks for confirmation while a task is running).
+- Every screen shows its keys in the top-right corner.
 
 ---
 
@@ -129,5 +150,87 @@ Keep the file pattern starting with the same text as the folder pattern; otherwi
 Without a TMDB key nothing changes: artwork and rich TMDB NFO fields are skipped.
 
 TMDB data is only used for IDs, artwork, and NFO metadata, and is never sent to the LLM.
+
+---
+
+## TV episodes
+
+Rips of TV discs usually have useless names (`title_t03.mkv`) and are often not in order. Jellyfile reads each file with MediaInfo/ffprobe (runtime, chapters, resolution, audio and subtitle languages, container title) and gives that – together with folder/file names and your optional hints – to an AI **with web search**, which looks up episode lists and runtimes and decides which file is which episode. Play-all titles, duplicates and extras are marked as *skip*.
+
+1. **Start**: TV input/output directory, optional hints (show, season, year – only for this session). `START SCAN`.
+2. **Scan**: table with runtime, resolution, chapters, languages. `Enter` asks the AI, `M` skips the AI (manual).
+3. **Review**: `E` set the episode (`S01E03`, `1x03`, `3`, double episodes `S01E03-E04`), `+`/`-` shift, `T` title, `X` skip, `F` format, `M` conversion, `N`/`Y` show name/year, `A` ask the AI again, `V` re-check TMDB. With a TMDB key every episode is checked against TMDB (exists? runtime plausible?) and the German TMDB title is used. Duplicate episode numbers block processing.
+4. **Process**: optional HandBrake, subtitles (embedded text tracks + OpenSubtitles by episode), copy into the season folder, episode NFO + thumbnail, then show artwork, `tvshow.nfo` and season posters. Source files are only copied; nothing is overwritten.
+
+```
+Breaking Bad (2008)/
+  tvshow.nfo  poster.jpg  backdrop.jpg  logo.png
+  Season 01/
+    poster.jpg
+    Breaking Bad (2008) S01E01 - Der Einstieg - [Blu-ray].mkv
+    Breaking Bad (2008) S01E01 - Der Einstieg - [Blu-ray].nfo
+    Breaking Bad (2008) S01E01 - Der Einstieg - [Blu-ray]-thumb.jpg
+    Breaking Bad (2008) S01E01 - Der Einstieg - [Blu-ray].de.srt
+  Season 00/                         <- specials
+```
+
+**AI providers** (Settings › AI Services): `gemini` (Google Search grounding, recommended), `groq` (gpt-oss with browser search), `perplexity` (`sonar-pro`, always searches) and `ollama` (local, **no** web search – works only with good file names/hints). The TV provider can differ from the movie provider (`AI Provider (TV)`). The default conversion for TV is `mkv_only`, because Jellyfin handles multiple versions of an episode poorly.
+
+---
+
+## Disc ripping (MakeMKV)
+
+Modelled on the [Automatic Ripping Machine](https://github.com/automatic-ripping-machine/automatic-ripping-machine), but interactive:
+
+1. **Insert**: drives are polled every few seconds; the disc name appears as soon as a disc is in. `K` switches between movie and TV disc, `Enter` reads the disc.
+2. **Select**: all titles with runtime, size, chapters, audio and subtitle languages and source playlist. The default selection is
+   - **Movie**: the longest title **with audio in your metadata language** (German by default) – so the English-only extended cut or a fake playlist is not picked by accident.
+   - **TV**: every title of episode length (`TV episode min/max`), without play-all titles and without duplicates.
+   `Space` toggles titles, `Enter` rips.
+3. **Rip**: progress per title; afterwards each MKV is checked with mkvmerge (were all audio/subtitle tracks kept?), and the disc is ejected. Insert the next disc and press `Enter`.
+
+Movie rips go to the movie input directory, TV rips to `<TV input>/<disc name>/`. `P` hands the rips straight to the Movie or TV mode.
+
+**All languages and subtitles in one MKV**: what `makemkvcon` keeps is controlled by MakeMKV's *default selection rule*. If yours does not keep everything, Jellyfile shows a warning on the drive screen; `A` (then `Y`) sets the rule to `+sel:all,-sel:mvcvideo` in MakeMKV's `settings.conf` (a backup `settings.conf.jellyfile-backup` is kept). You can also do this yourself in MakeMKV › Preferences › Language › *Default selection rule*.
+
+Note: `--minlength` (`Min title length`) changes MakeMKV's title numbering, so the same value is used for reading and ripping.
+
+---
+
+## Music (experimental)
+
+Reads the tags of all audio files (FLAC, MP3, M4A, OGG, Opus, WAV, …), fills gaps from folder and file names (`Artist - Album (Year)/CD2/03 - Title.flac`) and copies everything into the Jellyfin music layout:
+
+```
+Daft Punk/
+  Discovery (2001)/
+    cover.jpg
+    01 - One More Time.flac
+    02 - Aerodynamic.flac
+Various Artists/
+  Mixtape/
+    1-01 - Song.mp3            <- multi-disc albums get a disc prefix
+```
+
+In the review `T` title and `N` track number apply to one track, `A` album, `B` album artist and `Y` year to the whole album. Files are only copied – tags are not written yet, and existing files are never overwritten. This mode is a first exploration and will change.
+
+---
+
+## Settings overview
+
+| Group | Notable settings |
+|-------|------------------|
+| Movies | input/output directory, folder/file pattern, conversion mode, TMDB ID in names |
+| TV Shows | input/output directory, show/season/episode patterns (`{show} {year} {season} {episode} {title} {format}`), conversion mode, prefer TMDB titles |
+| Disc Ripping | default disc type, min title length, episode min/max length, eject after ripping, optional MakeMKV profile |
+| Music | input/output directory, album folder and track file pattern |
+| AI | provider for movies and for TV, models, API keys, auto-retry |
+| Metadata | TMDB/fanart.tv keys, metadata language, poster languages |
+| Subtitles | languages, OpenSubtitles credentials |
+| HandBrake / Tool Paths | presets, paths to HandBrakeCLI, mkvmerge, mkvextract, makemkvcon, mediainfo, ffprobe |
+
+The config file is `config.json` in the working directory (`JELLYFILE_CONFIG` overrides the path). It contains your API keys – do not commit it.
+
+---
 
 **Attribution:** This product uses the TMDB API but is not endorsed or certified by TMDB. ([TMDB](https://www.themoviedb.org/))
