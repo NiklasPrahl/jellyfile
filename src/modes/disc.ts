@@ -122,7 +122,10 @@ export function createDiscMode(): Mode {
       spacer(1),
     ]
     if (driveError) out.push(txt(clip("✗ " + driveError, ctx.width), C.red))
-    else if (!drives.length) out.push(txt(pollInFlight ? "Looking for drives…" : "No optical drive found.", C.dim))
+    else if (!drives.length) {
+      // macOS lists an optical drive only while a disc is in it
+      out.push(txt(pollInFlight ? "Looking for drives…" : process.platform === "darwin" ? "No disc found – insert one (it shows up here within a few seconds)." : "No optical drive found.", C.dim))
+    }
     drives.forEach((d, i) => {
       const isSel = i === driveSel
       const state = d.hasDisc ? d.discName || "(disc)" : d.state === 1 ? "(tray open)" : "(empty)"
