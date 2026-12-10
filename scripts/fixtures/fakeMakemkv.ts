@@ -80,7 +80,7 @@ echo "$@" >> "$D/calls.log"
 cmd=""; for a in "$@"; do case "$a" in info|mkv) cmd=$a;; esac; done
 if [ "$cmd" = info ]; then
   for a in "$@"; do [ "$a" = "disc:9999" ] && { cat "$D/drives.txt"; exit 0; }; done
-  cat "$D/disc.txt"; exit 0
+  cat "$D/drives.txt" "$D/disc.txt"; exit 0
 fi
 out="\${@: -1}"; id="\${@: -2:1}"
 echo 'PRGT:5018,0,"Saving all titles to MKV files"'

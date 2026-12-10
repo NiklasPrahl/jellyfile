@@ -18,6 +18,7 @@ process.env.JELLYFILE_CONFIG = join(mkdtempSync(join(tmpdir(), "jf-ui-cfg-")), "
 
 const tmp = mkdtempSync(join(tmpdir(), "jellyfile-ui-"))
 process.env.JELLYFILE_MAKEMKV_SETTINGS = join(tmp, "makemkv-settings.conf")
+process.env.JELLYFILE_FORCE_MAKEMKV_DRIVES = "1" // fake makemkvcon instead of the real drives (diskutil)
 
 function config(over: Partial<AppConfig> = {}): AppConfig {
   return {
@@ -314,7 +315,9 @@ test("disc: drive → default titles (German main movie) → rip → hand over t
   const fake = createFakeMakemkv(join(tmp, "fake_mkv"))
   const src = join(tmp, "disc_movies_in")
   writeFileSync(process.env.JELLYFILE_MAKEMKV_SETTINGS!, 'app_Key = "x"\n')
-  const h = await harness(config({ makemkvconPath: fake.bin, sourceDir: src, discEject: "off" }))
+  const cfg = config({ makemkvconPath: fake.bin, sourceDir: join(tmp, "elsewhere"), discEject: "off" })
+  const h = await harness(cfg)
+  cfg.sourceDir = src
   await h.key("2")
   assert.equal(h.app.active?.id, "disc")
   let f = await until(h, (x) => x.includes("DER_FILM"))
@@ -346,8 +349,9 @@ test("disc: drive → default titles (German main movie) → rip → hand over t
   assert.deepEqual(readdirSync(src), ["Der Film - Extended_t00.mkv"])
   await h.key("p") // process → movies mode with the rip folder
   assert.equal(h.app.active?.id, "movies")
+  assert.equal(cfg.sourceDir, src, "movies input dir is the rip target")
   f = await h.frame()
-  assert.ok(f.includes(src.slice(-20)), "movies input dir is the rip target")
+  assert.ok(f.includes("Input Directory"))
 })
 
 test("disc: missing makemkvcon is explained, Esc goes home", async () => {

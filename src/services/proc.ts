@@ -12,7 +12,7 @@ export interface CmdResult {
  * Runs a command asynchronously (the TUI stays responsive) with a timeout.
  * Never throws: a missing program is reported via `error`.
  */
-export function runCmd(cmd: string, args: string[], opts: { timeoutMs?: number; onLine?: (line: string) => void; onSpawn?: (cp: ChildProcess) => void } = {}): Promise<CmdResult> {
+export function runCmd(cmd: string, args: string[], opts: { timeoutMs?: number; input?: string; onLine?: (line: string) => void; onSpawn?: (cp: ChildProcess) => void } = {}): Promise<CmdResult> {
   return new Promise((resolve) => {
     let stdout = ""
     let stderr = ""
@@ -26,12 +26,16 @@ export function runCmd(cmd: string, args: string[], opts: { timeoutMs?: number; 
       resolve(r)
     }
     try {
-      cp = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"] })
+      cp = spawn(cmd, args, { stdio: [opts.input !== undefined ? "pipe" : "ignore", "pipe", "pipe"] })
     } catch (e) {
       resolve({ code: null, stdout: "", stderr: "", error: e instanceof Error ? e.message : String(e) })
       return
     }
     opts.onSpawn?.(cp)
+    if (opts.input !== undefined) {
+      cp.stdin?.on("error", () => {})
+      cp.stdin?.end(opts.input)
+    }
     const timer = opts.timeoutMs
       ? setTimeout(() => {
           try { cp.kill("SIGKILL") } catch {}

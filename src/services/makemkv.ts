@@ -218,27 +218,92 @@ function cliError(r: { error?: string; stdout: string; stderr: string; code: num
   return null
 }
 
+/** Optical disc from `diskutil info -plist` (as JSON); null if the disk is not an optical drive. */
+export function parseDiskutilInfo(info: any): DriveInfo | null {
+  if (!info || !info.OpticalDeviceType) return null
+  const node = String(info.DeviceNode || "")
+  return {
+    index: -1,
+    state: info.OpticalMediaType ? 2 : 0,
+    driveName: String(info.MediaName || "Optical drive"),
+    discName: String(info.VolumeName || ""),
+    device: node.replace("/dev/disk", "/dev/rdisk"),
+    hasDisc: !!info.OpticalMediaType,
+  }
+}
+
+async function plistJson(args: string[]): Promise<any> {
+  const r = await runCmd("diskutil", [args[0], "-plist", ...args.slice(1)], { timeoutMs: 20_000 })
+  if (r.error || r.code !== 0) return null
+  const j = await runCmd("plutil", ["-convert", "json", "-o", "-", "-"], { timeoutMs: 10_000, input: r.stdout })
+  try { return JSON.parse(j.stdout) } catch { return null }
+}
+
+/**
+ * macOS: asks diskutil (instant) instead of makemkvcon. MakeMKV opens a disc on every call,
+ * which takes minutes for a new Blu-ray, so it must not be used for polling.
+ * The MakeMKV drive index is assumed to follow the disk order and is verified in readDisc().
+ */
+async function listDrivesMac(): Promise<{ drives: DriveInfo[]; error?: string }> {
+  const list = await plistJson(["list", "external", "physical"])
+  if (!list) return { drives: [], error: "diskutil failed" }
+  const drives: DriveInfo[] = []
+  for (const id of (list.WholeDisks || []) as string[]) {
+    const d = parseDiskutilInfo(await plistJson(["info", id]))
+    if (d) drives.push(d)
+  }
+  drives.forEach((d, i) => { d.index = i })
+  return { drives }
+}
+
 export async function listDrives(config: AppConfig): Promise<{ drives: DriveInfo[]; error?: string }> {
-  const r = await runCmd(makemkvBin(config), ["-r", "--cache=1", "info", "disc:9999"], { timeoutMs: 90_000 })
+  if (process.platform === "darwin" && !process.env.JELLYFILE_FORCE_MAKEMKV_DRIVES) return listDrivesMac()
+  const r = await runCmd(makemkvBin(config), ["-r", "--cache=1", "info", "disc:9999"], { timeoutMs: 10 * 60_000 })
   const err = cliError(r, "Drive scan")
   if (err) return { drives: [], error: err }
   return { drives: parseDrives(r.stdout) }
 }
 
-export async function readDisc(config: AppConfig, driveIndex: number, onMessage?: (text: string) => void): Promise<DiscInfo> {
-  const args = ["-r", `--minlength=${parseInt(config.discMinLengthSec, 10) || 0}`, "info", `disc:${driveIndex}`]
-  const r = await runCmd(makemkvBin(config), args, {
-    timeoutMs: 15 * 60_000,
-    onLine: (l) => { const m = messageText(l); if (m?.text) onMessage?.(m.text) },
-    onSpawn: (cp) => { activeRip = cp },
-  })
-  activeRip = null
-  const err = cliError(r, "Reading disc")
-  if (err) throw new Error(err)
-  const info = parseDiscInfo(r.stdout)
+/** Turns MakeMKV's messages into a clear reason why a disc could not be opened. */
+export function explainOpenFailure(output: string): string | null {
+  const msgs = output.split(/\r?\n/).map(messageText).filter(Boolean) as { code: number; text: string }[]
+  if (msgs.some((m) => m.code === 5055 || m.code === 5052 || /evaluation period has expired/i.test(m.text))) {
+    return "MakeMKV: evaluation period expired – Blu-rays need a key. Enter the current beta key (forum.makemkv.com) or your licence in MakeMKV › Help › Register, then try again."
+  }
+  const last = msgs.filter((m) => m.code !== 1005 && m.code !== 5075 && m.code !== 1009).pop()
+  return last ? `MakeMKV: ${last.text}` : null
+}
+
+const sameDevice = (a: string, b: string) => !!a && !!b && a.replace("/dev/rdisk", "/dev/disk") === b.replace("/dev/rdisk", "/dev/disk")
+
+export async function readDisc(config: AppConfig, drive: DriveInfo | number, onMessage?: (text: string) => void): Promise<DiscInfo> {
+  const d: DriveInfo = typeof drive === "number" ? { index: drive, state: 2, driveName: "", discName: "", device: "", hasDisc: true } : drive
+  const run = async (index: number) => {
+    const args = ["-r", `--minlength=${parseInt(config.discMinLengthSec, 10) || 0}`, "info", `disc:${index}`]
+    const r = await runCmd(makemkvBin(config), args, {
+      timeoutMs: 30 * 60_000,
+      onLine: (l) => { const m = messageText(l); if (m?.text) onMessage?.(m.text) },
+      onSpawn: (cp) => { activeRip = cp },
+    })
+    activeRip = null
+    const err = cliError(r, "Reading disc")
+    if (err) throw new Error(err)
+    return r.stdout
+  }
+  let out = await run(d.index)
+  // diskutil order and MakeMKV's drive numbering can differ: correct it by device path once
+  if (d.device) {
+    const drv = parseDrives(out)
+    const mine = drv.find((x) => x.index === d.index)
+    const right = drv.find((x) => sameDevice(x.device, d.device))
+    if (right && (!mine || !sameDevice(mine.device, d.device))) {
+      d.index = right.index
+      out = await run(d.index)
+    }
+  }
+  const info = parseDiscInfo(out)
   if (!info.titles.length) {
-    const msgs = r.stdout.split(/\r?\n/).map(messageText).filter(Boolean).map((m) => m!.text)
-    throw new Error(`No titles found${msgs.length ? `: ${msgs[msgs.length - 1]}` : ""} (min length ${config.discMinLengthSec}s)`)
+    throw new Error(explainOpenFailure(out) || `No titles found (min length ${config.discMinLengthSec}s)`)
   }
   return info
 }
@@ -313,7 +378,11 @@ export async function checkRippedTracks(file: string, title: DiscTitle, config: 
 }
 
 export async function ejectDisc(drive: DriveInfo): Promise<void> {
-  if (process.platform === "darwin") await runCmd("drutil", ["eject"], { timeoutMs: 30_000 })
+  if (process.platform === "darwin") {
+    // diskutil targets exactly this drive; drutil only the first one (and blocks while MakeMKV holds it)
+    if (drive.device) await runCmd("diskutil", ["eject", drive.device.replace("/dev/rdisk", "/dev/disk")], { timeoutMs: 60_000 })
+    else await runCmd("drutil", ["eject"], { timeoutMs: 60_000 })
+  }
   else if (drive.device) await runCmd("eject", [drive.device.replace("/dev/r", "/dev/")], { timeoutMs: 30_000 })
 }
 

@@ -10,7 +10,7 @@ import { spawnSync } from "node:child_process"
 import type { AppConfig } from "../src/types"
 import { defaultConfig } from "../src/config"
 import {
-  parseRobotLine, parseDrives, parseDiscInfo, parseDuration, parseProgress, defaultSelection, discLabel, ripTargetDir,
+  parseRobotLine, parseDrives, parseDiskutilInfo, explainOpenFailure, parseDiscInfo, parseDuration, parseProgress, defaultSelection, discLabel, ripTargetDir,
   listDrives, readDisc, ripTitle, checkRippedTracks, readSelectionRule, keepsAllTracks, writeAllTracksRule, ALL_TRACKS_RULE,
   titleAudioLangs, titleSubLangs,
 } from "../src/services/makemkv"
@@ -19,6 +19,7 @@ import { createFakeMakemkv, MOVIE_DISC, TV_DISC, DRIVES } from "./fixtures/fakeM
 const tmp = mkdtempSync(join(tmpdir(), "jellyfile-disc-"))
 const HAS_MKVMERGE = spawnSync("which", ["mkvmerge"]).status === 0
 const fake = createFakeMakemkv(join(tmp, "fake"))
+process.env.JELLYFILE_FORCE_MAKEMKV_DRIVES = "1" // use the fake makemkvcon instead of diskutil
 const cfg = (over: Partial<AppConfig> = {}): AppConfig => ({
   ...defaultConfig(), makemkvconPath: fake.bin, mkvmergePath: HAS_MKVMERGE ? "mkvmerge" : "mkvmerge-missing",
   sourceDir: join(tmp, "movies_in"), tvSourceDir: join(tmp, "tv_in"), ...over,
@@ -148,6 +149,32 @@ test("MakeMKV selection rule: detect, write with backup, keep other settings", (
   const fresh = join(tmp, "new", "settings.conf")
   writeAllTracksRule(fresh)
   assert.ok(existsSync(fresh) && !existsSync(fresh + ".jellyfile-backup"))
+})
+
+test("diskutil: optical drive with/without disc, other disks ignored", () => {
+  const d = parseDiskutilInfo({ OpticalDeviceType: "BD-ROM, BD-R", OpticalMediaType: "BD-ROM", MediaName: "PIONEER BD-RW BDR-UD04", VolumeName: "HUNT_FOR_RED_OCTOBER", DeviceNode: "/dev/disk6" })
+  assert.deepEqual([d?.hasDisc, d?.discName, d?.device, d?.driveName], [true, "HUNT_FOR_RED_OCTOBER", "/dev/rdisk6", "PIONEER BD-RW BDR-UD04"])
+  assert.equal(parseDiskutilInfo({ OpticalDeviceType: "DVD-ROM", DeviceNode: "/dev/disk5" })?.hasDisc, false)
+  assert.equal(parseDiskutilInfo({ DeviceNode: "/dev/disk7", MediaName: "SSD" }), null)
+})
+
+test("real MakeMKV output: expired evaluation gives a clear reason", () => {
+  const out = [
+    'MSG:1005,0,1,"MakeMKV v2.0.0 darwin(arm64-release) started","%1 started","x"',
+    'DRV:0,2,999,12,"BD-RE PIONEER BD-RW   BDR-UD04 1.11 SDDL021448WL","HUNT_FOR_RED_OCTOBER","/dev/rdisk6"',
+    'MSG:5055,0,0,"Evaluation period has expired, shareware functionality unavailable.","x"',
+    'MSG:5010,0,0,"Failed to open disc","Failed to open disc"', "TCOUNT:0",
+  ].join("\n")
+  assert.match(explainOpenFailure(out) || "", /evaluation period expired.*beta key/)
+  assert.equal(parseDrives(out)[0].device, "/dev/rdisk6")
+  assert.equal(explainOpenFailure('MSG:5010,0,0,"Failed to open disc","x"'), "MakeMKV: Failed to open disc")
+})
+
+test("readDisc corrects the drive index by device path", async () => {
+  const drive = { index: 3, state: 2, driveName: "x", discName: "DER_FILM", device: "/dev/rdisk4", hasDisc: true }
+  const disc = await readDisc(cfg(), drive)
+  assert.equal(drive.index, 0, "index taken from the DRV line with the same device")
+  assert.equal(disc.titles.length, 3)
 })
 
 async function main() {

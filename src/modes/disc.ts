@@ -29,7 +29,8 @@ interface RipLogEntry {
   note: string
 }
 
-const POLL_MS = 4000
+// macOS asks diskutil (instant); elsewhere makemkvcon has to open the drive, so poll rarely
+const POLL_MS = process.platform === "darwin" ? 4000 : 30_000
 
 export function createDiscMode(): Mode {
   let view: View = "drive"
@@ -238,9 +239,9 @@ export function createDiscMode(): Mode {
     // never run two makemkvcon instances against the drive at once
     if (pollInFlight && pollPromise) await pollPromise
     await ctx.runBusy("Reading disc...", async () => {
-      ctx.setStatus(`Reading ${d.discName || "disc"} (can take a minute)...`); ctx.render()
+      ctx.setStatus(`Opening ${d.discName || "disc"} – a new Blu-ray can take several minutes...`); ctx.render()
       try {
-        disc = await readDisc(ctx.config, d.index, (msg) => { ctx.setStatus(clip(msg, 80)); ctx.render() })
+        disc = await readDisc(ctx.config, d, (msg) => { ctx.setStatus(clip(msg, 80)); ctx.render() })
       } catch (e) {
         startPolling(ctx)
         throw e
