@@ -2,7 +2,7 @@ import type { ModeId } from "../types"
 import type { Mode } from "./mode"
 import { createDiscMode } from "./disc"
 import { createMoviesMode } from "./movies"
-import { createPlaceholderMode } from "./placeholder"
+import { createMusicMode } from "./music"
 import { createTvMode } from "./tv"
 
 export function createModes(): Record<ModeId, Mode> {
@@ -10,6 +10,6 @@ export function createModes(): Record<ModeId, Mode> {
     movies: createMoviesMode(),
     disc: createDiscMode(),
     tv: createTvMode(),
-    music: createPlaceholderMode("music", "Music (experimental)", "music", "The music pipeline is not available yet."),
+    music: createMusicMode(),
   }
 }
