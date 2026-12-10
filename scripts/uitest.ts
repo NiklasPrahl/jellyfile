@@ -314,7 +314,7 @@ async function until(h: Harness, cond: (f: string) => boolean, ms = 8000): Promi
 test("disc: drive → default titles (German main movie) → rip → hand over to Movies", async () => {
   const fake = createFakeMakemkv(join(tmp, "fake_mkv"))
   const src = join(tmp, "disc_movies_in")
-  writeFileSync(process.env.JELLYFILE_MAKEMKV_SETTINGS!, 'app_Key = "x"\n')
+  writeFileSync(process.env.JELLYFILE_MAKEMKV_SETTINGS!, 'app_Key = "x"\napp_DefaultSelectionString = "-sel:all,+sel:favlang"\n')
   const cfg = config({ makemkvconPath: fake.bin, sourceDir: join(tmp, "elsewhere"), discEject: "off" })
   const h = await harness(cfg)
   cfg.sourceDir = src
@@ -322,14 +322,14 @@ test("disc: drive → default titles (German main movie) → rip → hand over t
   assert.equal(h.app.active?.id, "disc")
   let f = await until(h, (x) => x.includes("DER_FILM"))
   assert.ok(f.includes("WH16NS40") && f.includes("DER_FILM"), f)
-  assert.ok(f.includes("press A to keep ALL languages"), "selection rule warning")
+  assert.ok(f.includes("drops tracks"), "selection rule warning")
   await h.key("a")
   f = await h.frame()
   assert.ok(f.includes("Press Y to confirm"))
   await h.key("y")
   assert.match(require("node:fs").readFileSync(process.env.JELLYFILE_MAKEMKV_SETTINGS!, "utf-8"), /\+sel:all/)
   f = await h.frame()
-  assert.ok(!f.includes("press A to keep ALL"), "warning gone")
+  assert.ok(!f.includes("drops tracks"), "warning gone")
   await h.key("return") // read disc
   assert.equal(h.app.active?.currentStep(), "titles", h.app.error)
   f = await h.frame()

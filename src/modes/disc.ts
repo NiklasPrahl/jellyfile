@@ -6,7 +6,7 @@ import {
 } from "../ui/kit"
 import {
   listDrives, readDisc, ripTitle, checkRippedTracks, ejectDisc, defaultSelection, discLabel, ripTargetDir,
-  titleAudioLangs, titleSubLangs, killActiveMakemkv, readSelectionRule, keepsAllTracks, writeAllTracksRule,
+  titleAudioLangs, titleSubLangs, killActiveMakemkv, readSelectionRule, ruleDropsTracks, writeAllTracksRule,
   makemkvSettingsPath, ALL_TRACKS_RULE,
 } from "../services/makemkv"
 import { mkdirSync, rmSync } from "node:fs"
@@ -109,7 +109,7 @@ export function createDiscMode(): Mode {
   // ── Views ───────────────────────────────────────────────────────────────
   function ruleWarning(): string | null {
     try {
-      return keepsAllTracks(readSelectionRule()) ? null : "MakeMKV keeps only its default tracks – press A to keep ALL languages/subtitles"
+      return ruleDropsTracks(readSelectionRule()) ? "Your MakeMKV selection rule drops tracks – press A to keep ALL languages/subtitles" : null
     } catch { return null }
   }
 

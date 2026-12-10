@@ -11,7 +11,7 @@ import type { AppConfig } from "../src/types"
 import { defaultConfig } from "../src/config"
 import {
   parseRobotLine, parseDrives, parseDiskutilInfo, explainOpenFailure, parseDiscInfo, parseDuration, parseProgress, defaultSelection, discLabel, ripTargetDir,
-  listDrives, readDisc, ripTitle, checkRippedTracks, readSelectionRule, keepsAllTracks, writeAllTracksRule, ALL_TRACKS_RULE,
+  listDrives, readDisc, ripTitle, checkRippedTracks, readSelectionRule, keepsAllTracks, ruleDropsTracks, writeAllTracksRule, ALL_TRACKS_RULE,
   titleAudioLangs, titleSubLangs,
 } from "../src/services/makemkv"
 import { createFakeMakemkv, MOVIE_DISC, TV_DISC, DRIVES } from "./fixtures/fakeMakemkv"
@@ -136,8 +136,10 @@ test("MakeMKV selection rule: detect, write with backup, keep other settings", (
   const p = join(tmp, "settings.conf")
   assert.equal(readSelectionRule(p), null)
   assert.equal(keepsAllTracks(null), false)
+  assert.equal(ruleDropsTracks(null), false, "no rule = MakeMKV default, no warning")
   writeFileSync(p, 'app_Key = "T-xyz"\napp_DefaultSelectionString = "-sel:all,+sel:(favlang|nolang),-sel:subtitle"\n')
   assert.equal(keepsAllTracks(readSelectionRule(p)), false)
+  assert.equal(ruleDropsTracks(readSelectionRule(p)), true)
   writeAllTracksRule(p)
   assert.equal(readSelectionRule(p), ALL_TRACKS_RULE)
   assert.ok(keepsAllTracks(readSelectionRule(p)))

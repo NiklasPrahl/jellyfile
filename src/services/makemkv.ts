@@ -409,6 +409,15 @@ export function readSelectionRule(path = makemkvSettingsPath()): string | null {
   return m ? m[1] : null
 }
 
+/**
+ * True only if an explicit rule is set that does not keep everything. Without a rule MakeMKV
+ * uses its built-in default, which (as seen in the MakeMKV GUI) already ticks all tracks of
+ * a title – so no warning then; the track check after ripping catches real losses.
+ */
+export function ruleDropsTracks(rule: string | null): boolean {
+  return rule !== null && rule.trim() !== "" && !keepsAllTracks(rule)
+}
+
 export function keepsAllTracks(rule: string | null): boolean {
   return !!rule && /\+sel:all/.test(rule) && !/-sel:(audio|subtitle)/.test(rule)
 }
