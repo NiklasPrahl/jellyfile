@@ -1,20 +1,21 @@
-import { mkdirSync, appendFileSync, unlinkSync } from "node:fs"
+import { mkdirSync, unlinkSync } from "node:fs"
 import { join } from "node:path"
-import type { MovieFile, AppConfig } from "../types"
+import type { MovieFile, AppConfig, MediaFormat } from "../types"
 import { convertToMp4 } from "./handbrake"
-import { downloadSubtitles, extractSubtitles, duplicateSubtitles, findLocalSubtitles } from "./subtitles"
+import { collectSubtitles, duplicateSubtitles } from "./subtitles"
 import { organizeMovie } from "./organizer"
 import { folderName, fileBase } from "./naming"
 import { downloadArtwork, matchMovie } from "./artwork"
 import { writeNfo } from "./nfo"
+import { logError } from "./log"
+import { parseLangList } from "./lang"
 
-export function logError(error: any, context: string) {
-  const logPath = join(process.cwd(), "pipeline_error.log")
-  const timestamp = new Date().toISOString()
-  const message = error instanceof Error ? error.message : String(error)
-  const stack = error instanceof Error ? error.stack : ""
-  const entry = `[${timestamp}] [${context}] ERROR: ${message}\n${stack}\n${"-".repeat(80)}\n`
-  appendFileSync(logPath, entry, "utf-8")
+export { logError }
+
+export function presetFor(format: MediaFormat, config: AppConfig): string {
+  return format === "Blu-ray-4K" ? config.handbrakePreset4K
+    : format === "Blu-ray" ? config.handbrakePresetBluRay
+    : config.handbrakePresetDVD
 }
 
 export async function runPipeline(
@@ -57,10 +58,7 @@ export async function runPipeline(
         m.status = "converting"
         onUpdate(movies, i, 0)
 
-        const preset = 
-          m.confirmedFormat === "Blu-ray-4K" ? config.handbrakePreset4K :
-          m.confirmedFormat === "Blu-ray" ? config.handbrakePresetBluRay :
-          config.handbrakePresetDVD
+        const preset = presetFor(m.confirmedFormat, config)
 
         const mp4Tmp = join(tmpDir, `${m.id}.mp4`)
         const res = await convertToMp4(m.originalPath, mp4Tmp, preset, config.handbrakePath, (pct) => {
@@ -83,52 +81,23 @@ export async function runPipeline(
       // Subtitles are written for the first video file; a copy is made for the second one.
       const subBase = hasMkvOut ? mkvBase : mp4Base
 
-      // 2. Subtitles
+      // 2. Subtitles (local .srt, MKV text tracks, OpenSubtitles)
       m.status = "subtitles"
       onUpdate(movies, i, 0)
-
-      let foundLangs: string[] = []
-
-      // Check for local .srt files alongside the source video
       try {
         mkdirSync(movieDir, { recursive: true })
-        foundLangs = findLocalSubtitles(m.originalPath, movieDir, subBase, ["en", "de"])
+        await collectSubtitles({
+          sourcePath: m.originalPath, dir: movieDir, base: subBase, config,
+          title: m.resolvedTitle, year: m.resolvedYear, logContext: m.originalName,
+        })
       } catch (e) {
-        logError(e, `Local Subtitles: ${m.originalName}`)
-      }
-
-      if (isMkvSource) {
-        try {
-          mkdirSync(movieDir, { recursive: true })
-          const extRes = await extractSubtitles(
-            m.originalPath, movieDir, subBase, 
-            config.mkvmergePath, config.mkvextractPath, ["en", "de"]
-          )
-          for (const r of extRes) {
-            if (r.ok && !foundLangs.includes(r.lang)) foundLangs.push(r.lang)
-          }
-        } catch (e) {
-          logError(e, `Subtitle Extraction: ${m.originalName}`)
-        }
-      }
-
-      if (config.opensubsApiKey && foundLangs.length < 2) {
-        try {
-          mkdirSync(movieDir, { recursive: true })
-          await downloadSubtitles(
-            m.resolvedTitle, m.resolvedYear, movieDir, subBase,
-            config.opensubsApiKey, config.opensubsUsername, config.opensubsPassword,
-            ["en", "de"], foundLangs
-          )
-        } catch (e) {
-          logError(e, `OpenSubtitles: ${m.originalName}`)
-        }
+        logError(e, `Subtitles: ${m.originalName}`)
       }
 
       // MKV and MP4 have different tags, so the subtitles must exist under both names
       if (hasMkvOut && hasMp4Out) {
         try {
-          duplicateSubtitles(movieDir, mkvBase, mp4Base, ["en", "de"])
+          duplicateSubtitles(movieDir, mkvBase, mp4Base, parseLangList(config.subtitleLanguages))
         } catch (e) {
           logError(e, `Subtitle copy: ${m.originalName}`)
         }

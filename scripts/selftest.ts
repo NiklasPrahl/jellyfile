@@ -7,12 +7,13 @@ import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, existsSync, readFil
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import type { AppConfig, MovieFile } from "../src/types"
+import { defaultConfig } from "../src/config"
 import { sanitizeTitle, folderName, fileName, fileBase, formatTag, startsWithFolder } from "../src/services/naming"
 import { pickBest, pickPoster, pickBackdrop, matchMovie, matchTmdb, downloadPoster, downloadArtwork, sniffImageExt, hasPoster, hasBackdrop, hasLogo, hasLandscape, pickFanart, chooseArtworkUrls } from "../src/services/artwork"
 import { organizeMovie } from "../src/services/organizer"
 import { duplicateSubtitles } from "../src/services/subtitles"
 import { runPipeline } from "../src/services/pipeline"
-import { resolveTitles } from "../src/services/gemini"
+import { resolveTitles } from "../src/services/titles"
 import { buildNfoXml, updateNfoXml, writeNfo, esc, resolveNfoPath } from "../src/services/nfo"
 import { scanDirectory, detectFormat, extractBaseName, extractYear } from "../src/services/scanner"
 
@@ -20,6 +21,7 @@ const JPEG = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 4, 5, 6])
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 1, 2, 3, 4])
 
 const baseConfig = (over: Partial<AppConfig> = {}): AppConfig => ({
+  ...defaultConfig(),
   llmProvider: "gemini", geminiApiKey: "g", groqApiKey: "", ollamaBaseUrl: "", ollamaModel: "",
   llmAutoRetry: "off",
   opensubsApiKey: "", opensubsUsername: "", opensubsPassword: "",

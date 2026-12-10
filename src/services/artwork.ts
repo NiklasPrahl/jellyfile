@@ -1,6 +1,9 @@
 import { existsSync, readdirSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import type { AppConfig, MovieFile } from "../types"
+import { TMDB_IMAGE_BASE as IMAGE_BASE, TMDB_ATTRIBUTION, tmdbGet, fold, yearOf, sleep, tmdbLanguage } from "./tmdb"
+
+export { TMDB_ATTRIBUTION }
 
 /**
  * TMDB integration: matches movies and downloads the selected poster unchanged
@@ -10,10 +13,6 @@ import type { AppConfig, MovieFile } from "../types"
  * passed to the LLM prompts. Attribution: see TMDB_ATTRIBUTION (shown in the app and README).
  */
 
-export const TMDB_ATTRIBUTION = "This product uses the TMDB API but is not endorsed or certified by TMDB."
-
-const API = "https://api.themoviedb.org/3"
-const IMAGE_BASE = "https://image.tmdb.org/t/p/original"
 const DEFAULT_LANGS = ["de", "en", "null"]
 
 interface TmdbCandidate {
@@ -23,43 +22,6 @@ interface TmdbCandidate {
   release_date?: string
   popularity?: number
   poster_path?: string | null
-}
-
-const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms))
-
-function fold(s: string): string {
-  return (s || "")
-    .normalize("NFKD")
-    .replace(/[\u0300-\u036f]/g, "")
-    .toLowerCase()
-    .replace(/[^a-z0-9]/g, "")
-}
-
-function yearOf(date?: string): string {
-  return (date || "").slice(0, 4)
-}
-
-/** TMDB v4 "API Read Access Token" is a JWT (starts with eyJ); v3 keys are short hex strings. */
-function isBearer(key: string): boolean {
-  return key.startsWith("eyJ")
-}
-
-async function tmdbGet(path: string, params: Record<string, string>, apiKey: string, retries = 2): Promise<any> {
-  const url = new URL(API + path)
-  for (const [k, v] of Object.entries(params)) url.searchParams.set(k, v)
-  const headers: Record<string, string> = { Accept: "application/json" }
-  if (isBearer(apiKey)) headers["Authorization"] = `Bearer ${apiKey}`
-  else url.searchParams.set("api_key", apiKey)
-
-  const res = await fetch(url.toString(), { headers })
-  if (res.status === 429 && retries > 0) {
-    const wait = Math.min(Number(res.headers.get("retry-after") || "1") || 1, 10)
-    await sleep(wait * 1000)
-    return tmdbGet(path, params, apiKey, retries - 1)
-  }
-  if (res.status === 401) throw new Error("TMDB API key rejected (401)")
-  if (!res.ok) throw new Error(`TMDB API ${res.status}: ${(await res.text()).slice(0, 200)}`)
-  return res.json()
 }
 
 /** Picks the best search hit. Requires a title match; if a year is known it must be within +-1. */
@@ -95,7 +57,7 @@ export async function matchMovie(m: MovieFile, config: AppConfig): Promise<boole
   if (!config.tmdbApiKey || !m.resolvedTitle) return false
 
   const year = /^\d{4}$/.test(m.resolvedYear) ? m.resolvedYear : ""
-  const base: Record<string, string> = { query: m.resolvedTitle, language: "de-DE", include_adult: "false" }
+  const base: Record<string, string> = { query: m.resolvedTitle, language: tmdbLanguage(config.metadataLanguage || "de"), include_adult: "false" }
 
   let results: TmdbCandidate[] = (await tmdbGet("/search/movie", year ? { ...base, year } : base, config.tmdbApiKey)).results || []
   let best = pickBest(results, m.resolvedTitle, year)
@@ -193,7 +155,15 @@ export function hasLandscape(dir: string): boolean {
 
 // ── fanart.tv ────────────────────────────────────────────────────────────────
 
-const FANART_API = "https://webservice.fanart.tv/v3/movies"
+const FANART_API = "https://webservice.fanart.tv/v3"
+
+export type ArtworkKind = "movie" | "tv"
+
+/** fanart.tv section names per media kind. */
+const FANART_KEYS = {
+  movie: { poster: ["movieposter"], background: ["moviebackground"], logo: ["hdmovielogo", "movielogo"], thumb: ["moviethumb"] },
+  tv: { poster: ["tvposter"], background: ["showbackground"], logo: ["hdtvlogo", "clearlogo"], thumb: ["tvthumb"] },
+} as const
 
 export interface FanartImage {
   id?: string
@@ -202,11 +172,14 @@ export interface FanartImage {
   likes?: string | number
 }
 
-/** fanart.tv movie images by TMDB ID. Returns null if the movie is unknown there or the request fails. */
-export async function fetchFanart(tmdbId: number, apiKey: string): Promise<Record<string, FanartImage[]> | null> {
-  if (!apiKey || !tmdbId) return null
+/**
+ * fanart.tv images. Movies are looked up by TMDB ID, TV shows by TheTVDB ID (fanart.tv has no
+ * TMDB lookup for shows). Returns null if the title is unknown there or the request fails.
+ */
+export async function fetchFanart(id: number, apiKey: string, kind: ArtworkKind = "movie"): Promise<Record<string, FanartImage[]> | null> {
+  if (!apiKey || !id) return null
   try {
-    const res = await fetch(`${FANART_API}/${tmdbId}?api_key=${encodeURIComponent(apiKey)}`, {
+    const res = await fetch(`${FANART_API}/${kind === "tv" ? "tv" : "movies"}/${id}?api_key=${encodeURIComponent(apiKey)}`, {
       headers: { Accept: "application/json" },
     })
     if (!res.ok) return null
@@ -248,8 +221,17 @@ export function chooseArtworkUrls(
   tmdb: any,
   fanart: Record<string, FanartImage[]> | null,
   langs: string[],
-  searchPoster?: string
+  searchPoster?: string,
+  kind: ArtworkKind = "movie"
 ): { poster: string | null; backdrop: string | null; logo: string | null; landscape: string | null } {
+  const fk = FANART_KEYS[kind]
+  const fan = (keys: readonly string[], l: string[]) => {
+    for (const k of keys) {
+      const hit = pickFanart(fanart?.[k], l)
+      if (hit) return hit.url
+    }
+    return null
+  }
   const textLangs = langs.filter((l) => l !== "null")
   const backdrops: any[] = tmdb?.backdrops || []
   const textless = backdrops.filter((b) => (b.iso_639_1 ?? null) === null)
@@ -257,20 +239,19 @@ export function chooseArtworkUrls(
 
   const poster =
     tmdbUrl(pickPoster(tmdb?.posters || [], langs)?.file_path || searchPoster) ||
-    pickFanart(fanart?.movieposter, langs)?.url || null
+    fan(fk.poster, langs) || null
 
   const backdrop =
     tmdbUrl(pickPoster(textless, ["null"])?.file_path) ||
-    pickFanart(fanart?.moviebackground, ["null", ...textLangs])?.url ||
+    fan(fk.background, ["null", ...textLangs]) ||
     tmdbUrl(pickBackdrop(backdrops, langs)?.file_path) || null
 
   const logo =
     tmdbUrl(pickPoster(tmdb?.logos || [], langs)?.file_path) ||
-    pickFanart(fanart?.hdmovielogo, langs)?.url ||
-    pickFanart(fanart?.movielogo, langs)?.url || null
+    fan(fk.logo, langs) || null
 
   const landscape =
-    pickFanart(fanart?.moviethumb, langs)?.url ||
+    fan(fk.thumb, langs) ||
     (withText.length ? tmdbUrl(pickPoster(withText, textLangs)?.file_path) : null) || null
 
   return { poster, backdrop, logo, landscape }
@@ -293,7 +274,7 @@ export interface ArtworkResult {
   reason?: string
 }
 
-async function downloadSingleImage(
+export async function downloadSingleImage(
   pathOrUrl: string,
   baseName: string,
   dir: string
@@ -332,7 +313,21 @@ export async function downloadArtwork(
 ): Promise<ArtworkResult> {
   if (!config.tmdbApiKey) return { ok: false, reason: "no TMDB API key" }
   if (!m.tmdbId) return { ok: false, reason: "no TMDB match" }
+  return downloadArtworkFor({ kind: "movie", tmdbId: m.tmdbId, fanartId: m.tmdbId, searchPoster: m.tmdbPoster }, dir, config)
+}
 
+export interface ArtworkTarget {
+  kind: ArtworkKind
+  tmdbId: number
+  /** ID used for fanart.tv: TMDB ID for movies, TheTVDB ID for shows (optional). */
+  fanartId?: number
+  /** poster_path from the search result, used if the images endpoint has no poster */
+  searchPoster?: string
+}
+
+/** Shared artwork download for movies and TV shows (poster, backdrop, logo, landscape). */
+export async function downloadArtworkFor(target: ArtworkTarget, dir: string, config: AppConfig): Promise<ArtworkResult> {
+  if (!config.tmdbApiKey) return { ok: false, reason: "no TMDB API key" }
   const need = {
     poster: !hasPoster(dir),
     backdrop: !hasBackdrop(dir),
@@ -346,25 +341,25 @@ export async function downloadArtwork(
   const langs = parseLanguages(config.posterLanguages)
   const reqLangs = Array.from(new Set([...langs, "null"]))
   const tmdb = await tmdbGet(
-    `/movie/${m.tmdbId}/images`,
+    `/${target.kind === "tv" ? "tv" : "movie"}/${target.tmdbId}/images`,
     { include_image_language: reqLangs.join(",") },
     config.tmdbApiKey
   )
 
   // fanart.tv only when it can add something: a landscape, a textless backdrop TMDB lacks, or any gap
   let fanart: Record<string, FanartImage[]> | null = null
-  if (config.fanartApiKey) {
-    const tmdbOnly = chooseArtworkUrls(tmdb, null, langs, m.tmdbPoster)
+  if (config.fanartApiKey && target.fanartId) {
+    const tmdbOnly = chooseArtworkUrls(tmdb, null, langs, target.searchPoster, target.kind)
     const tmdbHasTextless = (tmdb.backdrops || []).some((b: any) => (b.iso_639_1 ?? null) === null)
     const gap =
       need.landscape ||
       (need.backdrop && !tmdbHasTextless) ||
       (need.poster && !tmdbOnly.poster) ||
       (need.logo && !tmdbOnly.logo)
-    if (gap) fanart = await fetchFanart(m.tmdbId, config.fanartApiKey)
+    if (gap) fanart = await fetchFanart(target.fanartId, config.fanartApiKey, target.kind)
   }
 
-  const urls = chooseArtworkUrls(tmdb, fanart, langs, m.tmdbPoster)
+  const urls = chooseArtworkUrls(tmdb, fanart, langs, target.searchPoster, target.kind)
   const result: ArtworkResult = { ok: true }
   for (const kind of ["poster", "backdrop", "logo", "landscape"] as const) {
     const url = urls[kind]

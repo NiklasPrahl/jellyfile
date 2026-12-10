@@ -1,11 +1,13 @@
 {
   "name": "jellyfile",
-  "version": "0.0.2",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "start": "bun run src/index.tsx",
     "dev": "bun --watch run src/index.tsx",
-    "selftest": "bun run scripts/selftest.ts"
+    "selftest": "bun run scripts/selftest.ts",
+    "uitest": "bun run scripts/uitest.ts",
+    "test": "bun run scripts/selftest.ts && bun run scripts/uitest.ts && tsc --noEmit -p ."
   },
   "dependencies": {
     "@opentui/core": "^0.1.0",

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import type { AppConfig, MovieFile } from "../types"
+import { tmdbGet, tmdbLanguage } from "./tmdb"
 
 /**
  * Jellyfin NFO generator and updater for movies.
@@ -18,26 +19,8 @@ import type { AppConfig, MovieFile } from "../types"
  *     escapes XML entities in title, and saves UTF-8 encoded as movie.nfo or <videoName>.nfo.
  */
 
-const API = "https://api.themoviedb.org/3"
-
-/** TMDB v4 read-access token is a JWT; v3 keys are short hex strings. */
-function isBearer(key: string): boolean {
-  return key.startsWith("eyJ")
-}
-
-async function tmdbGetFull(tmdbId: number, apiKey: string): Promise<any> {
-  const url = new URL(`${API}/movie/${tmdbId}`)
-  url.searchParams.set("language", "de-DE")
-  url.searchParams.set("append_to_response", "credits,release_dates,videos")
-  const headers: Record<string, string> = { Accept: "application/json" }
-  if (isBearer(apiKey)) {
-    headers["Authorization"] = `Bearer ${apiKey}`
-  } else {
-    url.searchParams.set("api_key", apiKey)
-  }
-  const res = await fetch(url.toString(), { headers })
-  if (!res.ok) throw new Error(`TMDB NFO fetch ${res.status}: ${(await res.text()).slice(0, 200)}`)
-  return res.json()
+async function tmdbGetFull(tmdbId: number, apiKey: string, language = "de-DE"): Promise<any> {
+  return tmdbGet(`/movie/${tmdbId}`, { language, append_to_response: "credits,release_dates,videos" }, apiKey)
 }
 
 /** XML-escapes a string so it is safe to embed in element content (&, <, >, ", '). */
@@ -385,7 +368,7 @@ export async function writeNfo(
   try {
     let data: any = {}
     if (config.tmdbApiKey && m.tmdbId) {
-      data = await tmdbGetFull(m.tmdbId, config.tmdbApiKey)
+      data = await tmdbGetFull(m.tmdbId, config.tmdbApiKey, tmdbLanguage(config.metadataLanguage || "de"))
     }
 
     const xml = buildNfoXml(data, { ...options, customTitle })
