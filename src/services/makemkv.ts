@@ -282,7 +282,11 @@ export async function readDisc(config: AppConfig, drive: DriveInfo | number, onM
     const args = ["-r", `--minlength=${parseInt(config.discMinLengthSec, 10) || 0}`, "info", `disc:${index}`]
     const r = await runCmd(makemkvBin(config), args, {
       timeoutMs: 30 * 60_000,
-      onLine: (l) => { const m = messageText(l); if (m?.text) onMessage?.(m.text) },
+      onLine: (l) => {
+        const m = messageText(l)
+        // skip MakeMKV's debug codes and the dozens of "too short, skipped" notes
+        if (m?.text && !/^DEBUG|less than minimum title length/i.test(m.text)) onMessage?.(m.text)
+      },
       onSpawn: (cp) => { activeRip = cp },
     })
     activeRip = null

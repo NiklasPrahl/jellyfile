@@ -177,6 +177,20 @@ test("readDisc corrects the drive index by device path", async () => {
   assert.equal(disc.titles.length, 3)
 })
 
+test("real Blu-ray output (The Hunt for Red October): German main title preselected", () => {
+  const disc = parseDiscInfo(readFileSync(join(import.meta.dir, "fixtures", "red_october_info.txt"), "utf-8"))
+  assert.equal(disc.type, "Blu-ray disc")
+  assert.equal(discLabel(disc), "The Hunt For Red October")
+  assert.equal(disc.titles.length, 2)
+  const main = disc.titles[0]
+  assert.deepEqual([main.durationSec, main.chapters, main.sourceFile], [8108, 13, "00001.mpls"])
+  assert.deepEqual(titleAudioLangs(main), ["en", "fr", "de", "it", "es"])
+  assert.equal(main.streams.filter((s) => s.type === "audio").length, 7)
+  assert.equal(titleSubLangs(main).length, 10)
+  assert.deepEqual(defaultSelection(disc.titles, "movie", cfg()), [0])
+  assert.equal(parseDrives(readFileSync(join(import.meta.dir, "fixtures", "red_october_info.txt"), "utf-8"))[0].device, "/dev/rdisk6")
+})
+
 async function main() {
   let passed = 0
   for (const t of tests) {
