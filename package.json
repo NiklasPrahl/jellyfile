@@ -7,8 +7,9 @@
     "dev": "bun --watch run src/index.tsx",
     "selftest": "bun run scripts/selftest.ts",
     "uitest": "bun run scripts/uitest.ts",
-    "test": "bun run scripts/selftest.ts && bun run scripts/tvtest.ts && bun run scripts/uitest.ts && tsc --noEmit -p .",
-    "tvtest": "bun run scripts/tvtest.ts"
+    "test": "bun run scripts/selftest.ts && bun run scripts/tvtest.ts && bun run scripts/disctest.ts && bun run scripts/uitest.ts && tsc --noEmit -p .",
+    "tvtest": "bun run scripts/tvtest.ts",
+    "disctest": "bun run scripts/disctest.ts"
   },
   "dependencies": {
     "@opentui/core": "^0.1.0",

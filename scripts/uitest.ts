@@ -12,10 +12,12 @@ import { createApp, type App } from "../src/app"
 import { createModes } from "../src/modes"
 import { defaultConfig } from "../src/config"
 import type { AppConfig } from "../src/types"
+import { createFakeMakemkv } from "./fixtures/fakeMakemkv"
 
 process.env.JELLYFILE_CONFIG = join(mkdtempSync(join(tmpdir(), "jf-ui-cfg-")), "config.json")
 
 const tmp = mkdtempSync(join(tmpdir(), "jellyfile-ui-"))
+process.env.JELLYFILE_MAKEMKV_SETTINGS = join(tmp, "makemkv-settings.conf")
 
 function config(over: Partial<AppConfig> = {}): AppConfig {
   return {
@@ -299,6 +301,64 @@ test("tv: missing AI key is shown on the start screen", async () => {
   await h.key("3")
   const f = await h.frame()
   assert.ok(f.includes("API key missing"))
+})
+
+async function until(h: Harness, cond: (f: string) => boolean, ms = 8000): Promise<string> {
+  const end = Date.now() + ms
+  let f = await h.frame()
+  while (!cond(f) && Date.now() < end) { await new Promise((r) => setTimeout(r, 50)); f = await h.frame() }
+  return f
+}
+
+test("disc: drive → default titles (German main movie) → rip → hand over to Movies", async () => {
+  const fake = createFakeMakemkv(join(tmp, "fake_mkv"))
+  const src = join(tmp, "disc_movies_in")
+  writeFileSync(process.env.JELLYFILE_MAKEMKV_SETTINGS!, 'app_Key = "x"\n')
+  const h = await harness(config({ makemkvconPath: fake.bin, sourceDir: src, discEject: "off" }))
+  await h.key("2")
+  assert.equal(h.app.active?.id, "disc")
+  let f = await until(h, (x) => x.includes("DER_FILM"))
+  assert.ok(f.includes("WH16NS40") && f.includes("DER_FILM"), f)
+  assert.ok(f.includes("press A to keep ALL languages"), "selection rule warning")
+  await h.key("a")
+  f = await h.frame()
+  assert.ok(f.includes("Press Y to confirm"))
+  await h.key("y")
+  assert.match(require("node:fs").readFileSync(process.env.JELLYFILE_MAKEMKV_SETTINGS!, "utf-8"), /\+sel:all/)
+  f = await h.frame()
+  assert.ok(!f.includes("press A to keep ALL"), "warning gone")
+  await h.key("return") // read disc
+  assert.equal(h.app.active?.currentStep(), "titles", h.app.error)
+  f = await h.frame()
+  assert.ok(f.includes("Der Film - Extended"), f)
+  const lines = f.split("\n")
+  assert.ok(lines.find((l) => l.includes("2:05:13"))?.includes("[x]"), "German title preselected")
+  assert.ok(lines.find((l) => l.includes("2:10:00"))?.includes("[ ]"), "English-only cut not selected")
+  assert.ok(f.includes("de,en,fr,es"))
+  assert.ok(f.includes("1 selected"))
+  await h.key("down"); await h.key("space", " ")
+  f = await h.frame()
+  assert.ok(f.includes("2 selected"))
+  await h.key("space", " ")
+  await h.key("return") // rip
+  f = await until(h, (x) => x.includes("Disc done"))
+  assert.ok(f.includes("DONE") && f.includes("Der Film - Extended_t0"), f)
+  assert.deepEqual(readdirSync(src), ["Der Film - Extended_t00.mkv"])
+  await h.key("p") // process → movies mode with the rip folder
+  assert.equal(h.app.active?.id, "movies")
+  f = await h.frame()
+  assert.ok(f.includes(src.slice(-20)), "movies input dir is the rip target")
+})
+
+test("disc: missing makemkvcon is explained, Esc goes home", async () => {
+  const h = await harness(config())
+  await h.key("2")
+  const f = await until(h, (x) => x.includes("makemkvcon not found"))
+  assert.ok(f.includes("makemkvcon not found"), f)
+  await h.key("return")
+  assert.ok(h.app.error.includes("No drive"), h.app.error)
+  await h.key("escape")
+  assert.equal(h.app.view, "home")
 })
 
 async function main() {
