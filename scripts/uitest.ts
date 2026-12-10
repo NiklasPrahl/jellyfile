@@ -53,8 +53,11 @@ interface Harness {
   resize: (w: number, h: number) => void
 }
 
+const renderers: { destroy: () => void }[] = []
+
 async function harness(cfg: AppConfig, width = 110, height = 42): Promise<Harness> {
   const t = await createTestRenderer({ width, height })
+  renderers.push(t.renderer)
   let quits = 0
   const app = createApp(t.renderer, { config: cfg, modes: createModes(), persist: false, onQuit: () => { quits++ } })
   app.render()
@@ -232,11 +235,78 @@ test("layout: compact header on small terminals, no crash on resize", async () =
   assert.ok(f.includes("██╗"))
 })
 
+test("tv: scan → AI identify → review edits/conflicts → process", async () => {
+  const src = join(tmp, "tv_in"); const out = join(tmp, "tv_out")
+  mkdirSync(join(src, "Disc 1"), { recursive: true })
+  writeFileSync(join(src, "Disc 1", "title_t00.mkv"), "x")
+  writeFileSync(join(src, "Disc 1", "title_t01.mkv"), "x")
+  writeFileSync(join(src, "Disc 1", "title_t02.mkv"), "x")
+  const cfg = config({ tvSourceDir: src, tvOutputDir: out, tvLlmProvider: "gemini" })
+  llmAnswers.push(JSON.stringify({
+    show: { title: "Quantum Leap", year: "1989" },
+    episodes: [
+      { id: 1, season: 1, episode: 1, title: "Genesis", confidence: "high", note: "Runtime matches" },
+      { id: 2, season: 1, episode: 1, title: "Genesis again", confidence: "low", note: "Duplicate?" },
+      { id: 3, season: 1, episode: 2, title: "Play all", skip: true },
+    ],
+  }))
+  const h = await harness(cfg)
+  await h.key("3")
+  let f = await h.frame()
+  assert.ok(f.includes("Show (hint)") && f.includes("gemini with web search"), f)
+  for (let i = 0; i < 5; i++) await h.key("down")
+  await h.key("return") // START SCAN → scans right away
+  f = await h.frame()
+  assert.ok(f.includes("Disc 1/title_t00.mkv"), f)
+  await h.key("return") // ask AI
+  assert.equal(h.app.active?.currentStep(), "review", h.app.error)
+  f = await h.frame()
+  assert.ok(f.includes("Quantum Leap (1989)"))
+  assert.ok(f.includes("S01E01") && f.includes("Genesis"))
+  assert.ok(f.includes("– skip –"))
+  assert.ok(f.includes("Runtime matches"), "AI note of the selected file")
+  await h.key("return")
+  assert.ok(h.app.error.includes("S01E01 is assigned more than once"), h.app.error)
+  await h.key("down")
+  await h.key("e")
+  for (let i = 0; i < 10; i++) await h.key("backspace")
+  await h.type("1x3")
+  await h.key("return")
+  f = await h.frame()
+  assert.ok(f.includes("S01E03"), "episode code edited")
+  await h.key("-")
+  f = await h.frame()
+  assert.ok(f.includes("S01E02"), "minus shifts the episode")
+  await h.key("t")
+  for (let i = 0; i < 20; i++) await h.key("backspace")
+  await h.type("Quiet Quest")
+  await h.key("return")
+  assert.equal(h.quitCalls(), 0)
+  await h.key("return") // → progress
+  assert.equal(h.app.active?.currentStep(), "progress", h.app.error)
+  await h.key("return") // process
+  f = await h.frame()
+  assert.ok(f.includes("All episodes processed!"), f)
+  const season = join(out, "Quantum Leap (1989)", "Season 01")
+  const files = readdirSync(season)
+  assert.ok(files.includes("Quantum Leap (1989) S01E01 - Genesis - [DVD].mkv"), files.join(","))
+  assert.ok(files.includes("Quantum Leap (1989) S01E02 - Quiet Quest - [DVD].mkv"), files.join(","))
+  assert.equal(files.filter((x) => x.endsWith(".mkv")).length, 2, "skipped file not copied")
+})
+
+test("tv: missing AI key is shown on the start screen", async () => {
+  const h = await harness(config({ tvLlmProvider: "perplexity", perplexityApiKey: "" }))
+  await h.key("3")
+  const f = await h.frame()
+  assert.ok(f.includes("API key missing"))
+})
+
 async function main() {
   let passed = 0
   for (const t of tests) {
     try {
       await t.fn(); passed++; console.log("ok  ", t.name)
+      while (renderers.length) { try { renderers.pop()!.destroy() } catch {} }
     } catch (e) {
       console.error("FAIL", t.name); console.error(e); process.exit(1)
     }

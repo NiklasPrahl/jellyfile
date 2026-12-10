@@ -176,14 +176,22 @@ export function extractJson(text: string): any {
     try { return JSON.parse(fence[1].trim()) } catch {}
   }
 
-  // scan for balanced {...} / [...] blocks, longest plausible first
+  // scan for balanced {...} / [...] blocks; the largest valid one wins
+  // (grounded answers often contain citation markers like "[1]")
+  let best: { len: number; value: any } | null = null
   for (let i = 0; i < raw.length; i++) {
     const ch = raw[i]
     if (ch !== "{" && ch !== "[") continue
     const end = matchBracket(raw, i)
     if (end < 0) continue
-    try { return JSON.parse(raw.slice(i, end + 1)) } catch {}
+    const len = end - i + 1
+    if (best && len <= best.len) continue
+    try {
+      best = { len, value: JSON.parse(raw.slice(i, end + 1)) }
+      i = end // nested blocks are smaller anyway
+    } catch {}
   }
+  if (best) return best.value
   const snippet = raw.substring(0, 150) + (raw.length > 150 ? "..." : "")
   throw new Error(`JSON Parse Error: no valid JSON in AI answer (Raw Response: ${snippet})`)
 }
