@@ -1,6 +1,6 @@
 import type { MediaFormat } from "../types"
 
-export const VERSION = "0.1.0"
+export const VERSION = "0.2.0"
 
 export const C = {
   bg: "#0d1117", panel: "#161b22", border: "#30363d", selBg: "#252b37",

@@ -11,6 +11,7 @@ import { createTestRenderer } from "@opentui/core/testing"
 import { createApp, type App } from "../src/app"
 import { createModes } from "../src/modes"
 import { defaultConfig } from "../src/config"
+import { VERSION } from "../src/ui/theme"
 import type { AppConfig } from "../src/types"
 import { createFakeMakemkv } from "./fixtures/fakeMakemkv"
 
@@ -90,7 +91,7 @@ test("home: banner, grouped mode menu, footer", async () => {
   for (const s of ["MOVIES", "TV SHOWS", "MUSIC", "Movie folder", "Disc ripping", "TV episodes", "Music (experimental)"]) {
     assert.ok(f.includes(s), `menu shows ${s}`)
   }
-  assert.ok(f.includes("v0.1.0"))
+  assert.ok(f.includes(`v${VERSION}`))
 })
 
 test("home: arrows + enter open a mode, Esc returns to the menu", async () => {

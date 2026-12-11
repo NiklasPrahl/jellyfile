@@ -1,3 +1,4 @@
+import { VERSION } from "../ui/theme"
 import { writeFileSync, existsSync, copyFileSync, readdirSync } from "node:fs"
 import { join, dirname, extname, basename } from "node:path"
 import { spawnSync } from "node:child_process"
@@ -164,7 +165,7 @@ export async function downloadSubtitles(
   const headers: Record<string, string> = {
     "Api-Key": apiKey,
     "Content-Type": "application/json",
-    "User-Agent": "Jellyfile v0.1.0",
+    "User-Agent": `Jellyfile v${VERSION}`,
   }
 
   let token = ""
