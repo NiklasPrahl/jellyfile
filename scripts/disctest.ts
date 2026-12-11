@@ -12,7 +12,7 @@ import { defaultConfig } from "../src/config"
 import {
   parseRobotLine, parseDrives, parseDiskutilInfo, explainOpenFailure, parseDiscInfo, parseDuration, parseProgress, defaultSelection, discLabel, ripTargetDir,
   listDrives, readDisc, ripTitle, checkRippedTracks, readSelectionRule, keepsAllTracks, ruleDropsTracks, writeAllTracksRule, ALL_TRACKS_RULE,
-  titleAudioLangs, titleSubLangs,
+  titleAudioLangs, titleSubLangs, compareRippedTracks,
 } from "../src/services/makemkv"
 import { createFakeMakemkv, MOVIE_DISC, TV_DISC, DRIVES } from "./fixtures/fakeMakemkv"
 
@@ -191,6 +191,22 @@ test("real Blu-ray output (The Hunt for Red October): German main title preselec
   assert.equal(titleSubLangs(main).length, 10)
   assert.deepEqual(defaultSelection(disc.titles, "movie", cfg()), [0])
   assert.equal(parseDrives(readFileSync(join(import.meta.dir, "fixtures", "red_october_info.txt"), "utf-8"))[0].device, "/dev/rdisk6")
+})
+
+test("real rip (The Hunt for Red October): empty forced-only subtitle variants are not missing tracks", () => {
+  const main = parseDiscInfo(readFileSync(join(import.meta.dir, "fixtures", "red_october_info.txt"), "utf-8")).titles[0]
+  const subs = main.streams.filter((s) => s.type === "subtitle")
+  assert.equal(subs.length, 32)
+  assert.equal(subs.filter((s) => s.forcedOnly).length, 16)
+  // track list of the real MakeMKV rip (mkvmerge -J): 7 audio, 16 full + 5 non-empty forced subtitles
+  const audio = ["en", "en", "fr", "de", "it", "es", "en"].map((lang) => ({ type: "audio", lang }))
+  const sub = (n: number) => Array.from({ length: n }, () => ({ type: "subtitle", lang: "en" }))
+  const ok = compareRippedTracks(main, [{ type: "video", lang: "en" }, ...audio, ...sub(21)])
+  assert.deepEqual(ok, { ok: true, message: "7 audio · 21 subtitle tracks" })
+  assert.equal(compareRippedTracks(main, [...audio, ...sub(15)]).ok, false)
+  const noGerman = compareRippedTracks(main, [...audio.filter((a) => a.lang !== "de"), { type: "audio", lang: "en" }, ...sub(16)])
+  assert.equal(noGerman.ok, false)
+  assert.match(noGerman.message, /missing de/)
 })
 
 async function main() {

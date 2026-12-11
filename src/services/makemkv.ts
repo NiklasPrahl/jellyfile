@@ -26,7 +26,9 @@ import { parseMkvmergeJson } from "./mediainfo"
  * NOTE: title ids depend on --minlength, so info and mkv must use the same value.
  */
 
-const A = { TYPE: 1, NAME: 2, LANG: 3, LANG_NAME: 4, CODEC_SHORT: 6, CODEC_LONG: 7, CHAPTERS: 8, DURATION: 9, SIZE: 10, SIZE_BYTES: 11, SOURCE: 16, SEGMENTS: 26, OUTPUT: 27, VOLUME: 32, LAYOUT: 40 }
+const A = { TYPE: 1, NAME: 2, LANG: 3, LANG_NAME: 4, CODEC_SHORT: 6, CODEC_LONG: 7, CHAPTERS: 8, DURATION: 9, SIZE: 10, SIZE_BYTES: 11, SOURCE: 16, STREAM_FLAGS: 22, SEGMENTS: 26, OUTPUT: 27, TREE_INFO: 30, VOLUME: 32, LAYOUT: 40 }
+/** Stream flag bits MakeMKV sets on the "forced only" variant it derives from a PGS track. */
+const FORCED_ONLY_FLAGS = 0x1800
 
 /** Splits a robot line "TYPE:a,b,"c, d"" into its type and fields. */
 export function parseRobotLine(line: string): { type: string; fields: string[] } | null {
@@ -123,6 +125,8 @@ export function parseDiscInfo(output: string): DiscInfo {
         case A.CODEC_SHORT: s.codec = value; break
         case A.CODEC_LONG: if (!s.codec) s.codec = value; if (/forced/i.test(value)) s.forced = true; break
         case A.LAYOUT: s.channels = value; break
+        case A.STREAM_FLAGS: if ((parseInt(value, 10) || 0) & FORCED_ONLY_FLAGS) s.forcedOnly = true; break
+        case A.TREE_INFO: if (/\(forced only\)/i.test(value)) s.forcedOnly = true; break
       }
     }
   }
@@ -153,7 +157,7 @@ export function messageText(line: string): { code: number; text: string } | null
 }
 
 export const titleAudioLangs = (t: DiscTitle) => uniqueLangs(t.streams.filter((s) => s.type === "audio").map((s) => s.lang))
-export const titleSubLangs = (t: DiscTitle) => uniqueLangs(t.streams.filter((s) => s.type === "subtitle").map((s) => s.lang))
+export const titleSubLangs = (t: DiscTitle) => uniqueLangs(t.streams.filter((s) => s.type === "subtitle" && !s.forcedOnly).map((s) => s.lang))
 
 // ── Default title selection ─────────────────────────────────────────────────
 
@@ -369,12 +373,22 @@ export async function checkRippedTracks(file: string, title: DiscTitle, config: 
   let summary
   try { summary = parseMkvmergeJson(JSON.parse(r.stdout)) } catch { summary = null }
   if (!summary) return { ok: true, message: "track check skipped" }
+  return compareRippedTracks(title, summary.tracks)
+}
+
+/**
+ * Compares the ripped file with the disc title. MakeMKV derives a "forced only" variant from
+ * every PGS track and drops it when it holds no forced captions, so those variants are optional:
+ * only the full subtitle tracks must all be there.
+ */
+export function compareRippedTracks(title: DiscTitle, tracks: { type: string; lang?: string }[]): { ok: boolean; message: string } {
+  const subs = title.streams.filter((s) => s.type === "subtitle")
   const wantA = title.streams.filter((s) => s.type === "audio").length
-  const wantS = title.streams.filter((s) => s.type === "subtitle").length
-  const gotA = summary.tracks.filter((t) => t.type === "audio").length
-  const gotS = summary.tracks.filter((t) => t.type === "subtitle").length
-  const lostLangs = titleAudioLangs(title).filter((l) => !summary!.tracks.some((t) => t.type === "audio" && t.lang === l))
-  if (gotA >= wantA && gotS >= wantS) return { ok: true, message: `${gotA} audio · ${gotS} subtitle tracks` }
+  const wantS = subs.filter((s) => !s.forcedOnly).length
+  const gotA = tracks.filter((t) => t.type === "audio").length
+  const gotS = tracks.filter((t) => t.type === "subtitle").length
+  const lostLangs = titleAudioLangs(title).filter((l) => !tracks.some((t) => t.type === "audio" && t.lang === l))
+  if (gotA >= wantA && gotS >= wantS && !lostLangs.length) return { ok: true, message: `${gotA} audio · ${gotS} subtitle tracks` }
   return {
     ok: false,
     message: `only ${gotA}/${wantA} audio, ${gotS}/${wantS} subtitle tracks${lostLangs.length ? ` – missing ${lostLangs.join(",")}` : ""}`,

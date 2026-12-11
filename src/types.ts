@@ -116,6 +116,8 @@ export interface DiscStream {
   codec: string
   channels?: string
   forced?: boolean
+  /** MakeMKV's derived "forced only" variant of a subtitle track (dropped when empty) */
+  forcedOnly?: boolean
 }
 
 export interface DiscTitle {
