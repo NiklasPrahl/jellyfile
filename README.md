@@ -38,6 +38,7 @@ On start Jellyfile shows a mode menu (arrows + Enter, or the number keys):
 - **HandBrake Integration**: Fully automated conversion pipeline for DVD, Blu-ray, and 4K media.
 - **Subtitle Support**: Automated subtitle extraction and OpenSubtitles integration.
 - **Jellyfin-ready Naming**: One folder per movie, versions told apart by a tag, subtitles that match the video names (see below).
+- **Moves, never duplicates**: Processed source files leave the input folder (passthrough MKV, MP4 sources and converted ones alike), so a second run never processes a movie twice. Nothing in the library is overwritten.
 - **Artwork**: Downloads posters, backdrops, logos, and landscapes from TMDB in original quality (`poster.<ext>`, `backdrop.<ext>`, `logo.<ext>`, `landscape.<ext>`). Backdrops prioritize textless images ("No Language"). Optional [fanart.tv](https://fanart.tv) integration fills in textless backdrops, landscapes, and anything TMDB lacks. Existing images are never overwritten.
 - **Jellyfin NFO Generation**: Creates compliant `movie.nfo` files with title locking (`<lockedfields>Name</lockedfields>`) when custom titles are set, while keeping `<lockdata>false</lockdata>` and omitting image tags so Jellyfin can still scrape additional online metadata and images.
 - **Customizable Organization**: Define your own folder and file naming structures.
@@ -160,7 +161,7 @@ Rips of TV discs usually have useless names (`title_t03.mkv`) and are often not 
 1. **Start**: TV input/output directory, optional hints (show, season, year – only for this session). `START SCAN`.
 2. **Scan**: table with runtime, resolution, chapters, languages. `Enter` asks the AI, `M` skips the AI (manual).
 3. **Review**: `E` set the episode (`S01E03`, `1x03`, `3`, double episodes `S01E03-E04`), `+`/`-` shift, `T` title, `X` skip, `F` format, `M` conversion, `N`/`Y` show name/year, `A` ask the AI again, `V` re-check TMDB. With a TMDB key every episode is checked against TMDB (exists? runtime plausible?) and the German TMDB title is used. Duplicate episode numbers block processing.
-4. **Process**: optional HandBrake, subtitles (embedded text tracks + OpenSubtitles by episode), copy into the season folder, episode NFO + thumbnail, then show artwork, `tvshow.nfo` and season posters. Source files are only copied; nothing is overwritten.
+4. **Process**: optional HandBrake, subtitles (embedded text tracks + OpenSubtitles by episode), move into the season folder, episode NFO + thumbnail, then show artwork, `tvshow.nfo` and season posters. Source files are moved out of the input folder (so the next run does not process them again); nothing is overwritten – if a different file already sits at the target, the source stays and the episode is marked as an error.
 
 ```
 Breaking Bad (2008)/

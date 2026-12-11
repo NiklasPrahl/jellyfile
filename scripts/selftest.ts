@@ -403,6 +403,29 @@ test("organizeMovie: MKV + converted MP4 get matching names", () => {
   organizeMovie(m, out, baseConfig({ tmdbIdInFolder: "on" }), join(out, "conv.mp4"))
   assert.deepEqual(readdirSync(join(out, "Der Pate (1972) {tmdb-238}")).sort(),
     ["Der Pate (1972) {tmdb-238} - [Blu-ray-MP4].mp4", "Der Pate (1972) {tmdb-238} - [Blu-ray].mkv"])
+  assert.equal(existsSync(join(src, "a.mkv")), false, "source MKV is moved out of the input folder")
+})
+
+test("organizeMovie: passthrough MKV and MP4 sources are moved, never left behind or overwritten", () => {
+  const out = mkdtempSync(join(tmp, "o-")); const src = mkdtempSync(join(tmp, "i-"))
+  writeFileSync(join(src, "u.mkv"), "dvd")
+  const m = movie({ originalPath: join(src, "u.mkv"), conversionMode: "mkv_only" as any, confirmedFormat: "DVD" as any })
+  organizeMovie(m, out, baseConfig(), undefined)
+  assert.deepEqual(readdirSync(src), [], "input folder empty after passthrough")
+  const dir = join(out, readdirSync(out)[0])
+  assert.equal(readdirSync(dir).length, 1)
+  // a leftover from the old copy behaviour: same file already in the library → only the source goes
+  writeFileSync(join(src, "u.mkv"), "dvd")
+  organizeMovie(m, out, baseConfig(), undefined)
+  assert.deepEqual(readdirSync(src), [])
+  // a different file in the library is never overwritten, and the source stays
+  writeFileSync(join(src, "u.mkv"), "other cut")
+  assert.throws(() => organizeMovie(m, out, baseConfig(), undefined), /already exists/)
+  assert.equal(readFileSync(join(dir, readdirSync(dir)[0]), "utf-8"), "dvd")
+  assert.ok(existsSync(join(src, "u.mkv")))
+  writeFileSync(join(src, "v.mp4"), "mp4")
+  organizeMovie(movie({ originalPath: join(src, "v.mp4"), conversionMode: "mp4_only" as any }), out, baseConfig(), undefined)
+  assert.equal(existsSync(join(src, "v.mp4")), false)
 })
 
 // ---- scanner (MP4 & MKV detection) -------------------------------------------

@@ -4,7 +4,7 @@
  *   bun run scripts/tvtest.ts
  */
 import assert from "node:assert/strict"
-import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, existsSync, readFileSync } from "node:fs"
+import { mkdtempSync, mkdirSync, writeFileSync, readdirSync, existsSync, readFileSync, cpSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { spawnSync } from "node:child_process"
@@ -335,7 +335,9 @@ test("runTvPipeline: season folders, extracted subs, NFOs, thumbs, show artwork;
   if (!HAS_FFMPEG) { console.log("     (skipped: ffmpeg not installed)"); return }
   const out = join(tmp, "tv_out")
   const c = cfg({ tvOutputDir: out, tmdbApiKey: "k" })
-  const eps = await scanEpisodes(discDir, c)
+  const inDir = join(tmp, "tv_run_in")
+  cpSync(discDir, inDir, { recursive: true })
+  const eps = await scanEpisodes(inDir, c)
   const show: ShowInfo = { title: "Breaking Bad", year: "2008" }
   eps[0].season = 1; eps[0].episode = 1; eps[0].episodeTitle = "Der Einstieg"
   eps[1].season = 1; eps[1].episode = 2; eps[1].episodeTitle = "Die Katze ist im Sack"
@@ -356,12 +358,16 @@ test("runTvPipeline: season folders, extracted subs, NFOs, thumbs, show artwork;
   for (const f of ["tvshow.nfo", "poster.jpg", "backdrop.jpg", "logo.jpg"]) assert.ok(showFiles.includes(f), `${f} in show folder`)
   assert.ok(readFileSync(join(s1, `${base1}.nfo`), "utf-8").includes("<director>Vince Gilligan</director>"))
   assert.ok(updates.some((u) => u.startsWith("2:skipped")))
-  // second run: nothing is overwritten, no errors
+  // sources are moved, not copied: the next run must not process them again; skipped ones stay
+  assert.deepEqual([existsSync(eps[0].originalPath), existsSync(eps[1].originalPath), existsSync(eps[2].originalPath)], [false, false, true])
+  // second run (same files put back): nothing is overwritten, no errors, sources cleaned up
+  cpSync(discDir, inDir, { recursive: true })
   writeFileSync(join(showDir, "tvshow.nfo"), "<tvshow>mine</tvshow>")
   for (const e of eps) if (!e.skip) e.status = "ready"
   await runTvPipeline(eps, show, c, () => {})
   assert.equal(readFileSync(join(showDir, "tvshow.nfo"), "utf-8"), "<tvshow>mine</tvshow>")
   assert.deepEqual(eps.map((e) => e.status), ["done", "done", "skipped"])
+  assert.equal(existsSync(eps[0].originalPath), false)
 })
 
 async function main() {

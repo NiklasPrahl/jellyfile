@@ -1,3 +1,4 @@
+import { moveInto } from "./organizer"
 import { mkdirSync, copyFileSync, renameSync, existsSync, unlinkSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 import type { AppConfig, EpisodeFile, ShowInfo } from "../types"
@@ -78,15 +79,13 @@ export async function runTvPipeline(episodes: EpisodeFile[], show: ShowInfo, con
         try { duplicateSubtitles(seasonDir, mkvBase, mp4Base, subLangs) } catch (e) { logError(e, `Subtitle copy: ${ctx}`) }
       }
 
-      // 3. Organize (copy, never overwrite)
+      // 3. Organize (move, never overwrite)
       ep.status = "organizing"
       onUpdate(episodes, i, 0)
       if (hasMkvOut) {
-        const dest = join(seasonDir, `${mkvBase}.mkv`)
-        if (!existsSync(dest)) copyFileSync(ep.originalPath, dest)
+        moveInto(ep.originalPath, join(seasonDir, `${mkvBase}.mkv`))
       } else if (!isMkv) {
-        const dest = join(seasonDir, `${mp4Base}.${srcExt === "mkv" ? "mkv" : "mp4"}`)
-        if (!existsSync(dest)) copyFileSync(ep.originalPath, dest)
+        moveInto(ep.originalPath, join(seasonDir, `${mp4Base}.${srcExt === "mkv" ? "mkv" : "mp4"}`))
       }
       if (mp4Tmp && existsSync(mp4Tmp)) {
         const dest = join(seasonDir, `${mp4Base}.mp4`)
