@@ -82,7 +82,9 @@ export function validatePreset(handbrakePath: string, preset: string): { ok: boo
     return { 
       ok: false, 
       fullPresetName: preset,
-      error: `Preset "${preset}" not found in HandBrake!` 
+      error: /Failed to load GUI presets file/i.test(list)
+        ? `Preset "${preset}" not found – HandBrake could not read its GUI presets. macOS blocks this terminal from HandBrake's app data: give it Full Disk Access (System Settings › Privacy & Security) or start Jellyfile in Terminal.app.`
+        : `Preset "${preset}" not found in HandBrake!`,
     }
   } catch (err) {
     return { ok: false, fullPresetName: preset, error: `Execution failed: ${err instanceof Error ? err.message : String(err)}` }
